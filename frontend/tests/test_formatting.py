@@ -8,6 +8,7 @@ from monitor_frontend.formatting import (
     describe_prediction,
     describe_training_metrics,
     describe_training_status,
+    format_elapsed,
     format_kilowatts,
     format_local_clock,
     format_percent,
@@ -40,14 +41,20 @@ def test_percent_is_rounded():
     [
         (None, "Sin datos", None),
         ({"seconds_since_last_reading": None}, "Sin datos", None),
-        ({"seconds_since_last_reading": 120}, "En línea", True),
-        ({"seconds_since_last_reading": 16 * 60}, "Desconectado", False),
+        ({"seconds_since_last_reading": 3}, "En línea", True),
+        ({"seconds_since_last_reading": 60}, "En línea", True),
+        ({"seconds_since_last_reading": 90}, "Desconectado", False),
     ],
 )
 def test_device_status(device, label, is_online):
     status = describe_device_status(device)
 
     assert (status.label, status.is_online) == (label, is_online)
+
+
+@pytest.mark.parametrize(("seconds", "expected"), [(5, "5 s"), (119, "119 s"), (600, "10 min"), (3 * 3600, "3 h")])
+def test_elapsed_time_is_readable(seconds, expected):
+    assert format_elapsed(seconds) == expected
 
 
 def test_prediction_without_data():
@@ -73,8 +80,8 @@ def test_past_peak_does_not_alert():
 
 
 def test_model_status_text():
-    assert "Modelo cargado" in describe_model_status(True)
-    assert "100 intervalos de 7 min" in describe_model_status(False)
+    assert "se recalcula con cada envío" in describe_model_status(True)
+    assert "unos 20 minutos de lecturas" in describe_model_status(False)
 
 
 def test_model_must_beat_persistence():

@@ -11,6 +11,7 @@ from app.schemas import (
     PowerInterval,
     PredictionOut,
     PredictionSummary,
+    ReadingOut,
     TrainingStatusOut,
 )
 from app.services.training_service import TrainingAlreadyRunningError
@@ -20,6 +21,8 @@ router = APIRouter(prefix="/api", tags=["gestión"])
 MAX_QUERY_RANGE = timedelta(days=31)
 KILOWATT_DECIMALS = 3  # precisión de 1 W
 PREDICTION_HISTORY_WINDOW = timedelta(hours=24)
+DEFAULT_LIVE_WINDOW_SECONDS = 600
+MAX_LIVE_WINDOW_SECONDS = 3600
 
 DeviceIdQuery = Annotated[str, Query(pattern=DEVICE_ID_PATTERN)]
 
@@ -60,6 +63,20 @@ def get_power_by_interval(
             reading_count=interval.reading_count,
         )
         for interval in context.readings.aggregate_by_interval(device_id, range_start, range_end)
+    ]
+
+
+@router.get("/lecturas/recientes", response_model=list[ReadingOut], summary="Lecturas crudas de los últimos minutos")
+def get_recent_readings(
+    context: Annotated[AppContext, Depends(get_app_context)],
+    device_id: DeviceIdQuery,
+    segundos: Annotated[int, Query(ge=10, le=MAX_LIVE_WINDOW_SECONDS)] = DEFAULT_LIVE_WINDOW_SECONDS,
+) -> list[ReadingOut]:
+    """Cada lectura tal como llegó (una por segundo), para la gráfica en vivo del dashboard. Máximo 1 hora."""
+    since = context.clock() - timedelta(seconds=segundos)
+    return [
+        ReadingOut(timestamp=reading.measured_at, power_kw=reading.power_kw)
+        for reading in context.readings.fetch_recent_readings(device_id, since)
     ]
 
 

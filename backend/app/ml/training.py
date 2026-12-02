@@ -9,14 +9,20 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, precision_score, recall_score
 
-from app.ml.features import FEATURE_COLUMNS, POWER_COLUMN, build_training_dataset
+from app.ml.features import FEATURE_COLUMNS, FORECAST_HORIZON_INTERVALS, POWER_COLUMN, build_training_dataset
 
 logger = logging.getLogger(__name__)
 
 TRAIN_FRACTION = 0.8
 PEAK_PERCENTILE = 90
-MIN_TRAINING_ROWS = 100  # intervalos de 7 min útiles (~11,7 h con objetivo conocido)
-ARTIFACT_FORMAT_VERSION = 3  # 3: intervalos de 7 min; 2: potencia en kW (15 min); 1: W
+# Mínimo técnico: 1 intervalo para entrenar y 1 para evaluar (~20 min de lecturas). Con tan pocos datos el modelo
+# suele ser peor que la persistencia; el dashboard lo advierte.
+MIN_TRAINING_ROWS = 2
+# Valor por defecto de scikit-learn: cada hoja de un árbol agrupa al menos 20 intervalos.
+DEFAULT_MIN_SAMPLES_LEAF = 20
+# Con pocos datos se exige menos por hoja (1 de cada 5 intervalos), para que los árboles puedan hacer cortes.
+SMALL_DATA_LEAF_DIVISOR = 5
+ARTIFACT_FORMAT_VERSION = 4  # 4: horizonte de 1 intervalo; 3: 7 min, horizonte 63 min; 2: kW; 1: W
 REQUIRED_ARTIFACT_KEYS = {"model", "peak_threshold", "feature_columns"}
 
 
@@ -56,7 +62,12 @@ def train_peak_model(power_series: pd.Series, local_timezone: str, now: datetime
 
     train_features, test_features, train_target, test_target = chronological_split(features, target)
     train_features, features_without_data = _neutralize_empty_features(train_features)
-    model = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=42)
+    model = HistGradientBoostingRegressor(
+        max_iter=300,
+        learning_rate=0.05,
+        min_samples_leaf=min_samples_leaf_for(len(train_features)),
+        random_state=42,
+    )
     model.fit(train_features, train_target)
 
     peak_threshold = float(np.percentile(train_features[POWER_COLUMN], PEAK_PERCENTILE))
@@ -79,12 +90,19 @@ def train_peak_model(power_series: pd.Series, local_timezone: str, now: datetime
         "model": model,
         "peak_threshold": peak_threshold,
         "feature_columns": list(FEATURE_COLUMNS),
+        "forecast_horizon_intervals": FORECAST_HORIZON_INTERVALS,
         "format_version": ARTIFACT_FORMAT_VERSION,
         "trained_at": (now or datetime.now(UTC)).isoformat(),
         "metrics": metrics,
         "features_without_data": features_without_data,
     }
     return TrainingResult(artifact=artifact, metrics=metrics)
+
+
+def min_samples_leaf_for(training_rows: int) -> int:
+    """Con el valor por defecto (20), un árbol necesita al menos 40 intervalos para hacer un solo corte: con menos,
+    el modelo predice siempre el mismo promedio. Con pocos datos se baja; desde 100 intervalos queda en 20."""
+    return max(1, min(DEFAULT_MIN_SAMPLES_LEAF, training_rows // SMALL_DATA_LEAF_DIVISOR))
 
 
 def save_model_artifact(artifact: dict, model_path: Path) -> None:
@@ -101,6 +119,8 @@ def load_model_artifact(model_path: Path) -> dict:
         raise InvalidModelArtifactError(f"{model_path} no tiene las claves {sorted(REQUIRED_ARTIFACT_KEYS)}")
     if list(artifact["feature_columns"]) != list(FEATURE_COLUMNS):
         raise InvalidModelArtifactError("Las columnas del modelo no coinciden con las features actuales; reentrene")
+    if artifact.get("forecast_horizon_intervals") != FORECAST_HORIZON_INTERVALS:
+        raise InvalidModelArtifactError("El modelo fue entrenado para otro horizonte de predicción; reentrene")
     return artifact
 
 

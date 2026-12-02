@@ -80,3 +80,27 @@ def test_predictions_are_empty_without_model(client, registered_device):
     summary = client.get("/api/predicciones", params={"device_id": TEST_DEVICE_ID}).json()
 
     assert summary == {"modelo_cargado": False, "latest": None, "history": []}
+
+
+def test_recent_readings_returns_each_reading_of_the_window(client, app_context, registered_device):
+    store_readings(
+        app_context,
+        [
+            (FIXED_NOW - timedelta(minutes=20), 9.9),  # fuera de la ventana por defecto (10 min)
+            (FIXED_NOW - timedelta(seconds=3), 0.41),
+            (FIXED_NOW - timedelta(seconds=2), 0.42),
+            (FIXED_NOW - timedelta(seconds=1), 0.43),
+        ],
+    )
+
+    readings = client.get("/api/lecturas/recientes", params={"device_id": TEST_DEVICE_ID}).json()
+
+    assert [reading["power_kw"] for reading in readings] == [0.41, 0.42, 0.43]
+    assert readings[-1]["timestamp"] == "2026-11-25T18:06:59Z"
+
+
+def test_recent_readings_window_can_be_widened_up_to_one_hour(client, app_context, registered_device):
+    store_readings(app_context, [(FIXED_NOW - timedelta(minutes=20), 0.5)])
+
+    assert len(client.get("/api/lecturas/recientes", params={"device_id": TEST_DEVICE_ID, "segundos": 1800}).json()) == 1
+    assert client.get("/api/lecturas/recientes", params={"device_id": TEST_DEVICE_ID, "segundos": 7200}).status_code == 422

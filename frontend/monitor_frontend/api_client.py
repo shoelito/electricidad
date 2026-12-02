@@ -44,6 +44,11 @@ class MonitorApiClient:
     def list_devices(self) -> list[dict]:
         return self._request_json("GET", "/api/dispositivos")
 
+    def recent_readings(self, device_id: str, seconds: int) -> list[dict]:
+        return self._request_json(
+            "GET", "/api/lecturas/recientes", params={"device_id": device_id, "segundos": seconds}
+        )
+
     def power_by_interval(self, device_id: str) -> list[dict]:
         return self._request_json("GET", "/api/consumo", params={"device_id": device_id})
 

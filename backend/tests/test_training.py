@@ -11,6 +11,7 @@ from app.ml.training import (
     InvalidModelArtifactError,
     chronological_split,
     load_model_artifact,
+    min_samples_leaf_for,
     save_model_artifact,
     train_peak_model,
 )
@@ -34,7 +35,8 @@ def test_model_beats_persistence_baseline_on_synthetic_data(trained_result):
     metrics = trained_result.metrics
 
     assert metrics["mae_modelo_kw"] < metrics["mae_persistencia_kw"]
-    assert metrics["recall_picos_modelo"] > metrics["recall_picos_persistencia"]
+    # A 7 min, la persistencia ya anticipa casi todos los picos: el modelo debe al menos igualarla.
+    assert metrics["recall_picos_modelo"] >= metrics["recall_picos_persistencia"]
     assert metrics["recall_picos_modelo"] >= 0.8
 
 
@@ -46,12 +48,32 @@ def test_artifact_contains_required_keys(trained_result):
     assert artifact["peak_threshold"] > 0
 
 
-def test_training_with_too_little_data_raises():
-    ten_hours_of_readings = generate_synthetic_readings(FIXED_NOW - timedelta(days=0.4), days=0.4)
-    power = resample_power_series(ten_hours_of_readings)  # 74 intervalos útiles, el mínimo es 100
+def power_series_of_intervals(count: int) -> pd.Series:
+    index = pd.date_range("2026-11-25T17:00:00Z", periods=count, freq="7min")
+    return pd.Series([0.3 + 0.01 * position for position in range(count)], index=index, name="power_kw")
 
-    with pytest.raises(InsufficientDataError):
-        train_peak_model(power, "America/Costa_Rica")
+
+def test_training_with_a_single_useful_interval_raises():
+    two_intervals = power_series_of_intervals(2)  # 1 intervalo útil: el segundo solo sirve de objetivo
+
+    with pytest.raises(InsufficientDataError, match="al menos 2 intervalos de 7 min útiles; hay 1"):
+        train_peak_model(two_intervals, "America/Costa_Rica")
+
+
+def test_training_with_the_minimum_of_two_useful_intervals_succeeds():
+    result = train_peak_model(power_series_of_intervals(3), "America/Costa_Rica")
+
+    assert (result.metrics["filas_entrenamiento"], result.metrics["filas_prueba"]) == (1, 1)
+    assert result.artifact["model"].min_samples_leaf == 1
+
+
+@pytest.mark.parametrize(("training_rows", "expected_leaf"), [(1, 1), (9, 1), (10, 2), (50, 10), (100, 20), (5000, 20)])
+def test_min_samples_leaf_shrinks_only_with_little_data(training_rows, expected_leaf):
+    assert min_samples_leaf_for(training_rows) == expected_leaf
+
+
+def test_large_trainings_keep_the_default_min_samples_leaf(trained_result):
+    assert trained_result.artifact["model"].min_samples_leaf == 20
 
 
 def test_saved_artifact_can_be_loaded_back(trained_result, tmp_path):
@@ -87,7 +109,7 @@ def test_training_with_minimum_data_and_no_previous_day_succeeds():
 
     result = train_peak_model(power, "America/Costa_Rica")
 
-    assert result.metrics["filas_entrenamiento"] + result.metrics["filas_prueba"] >= 100
+    assert result.metrics["filas_entrenamiento"] + result.metrics["filas_prueba"] > 100
     assert result.artifact["features_without_data"] == ["power_lag_206"]
     assert result.metrics["features_sin_datos"] == 1
 

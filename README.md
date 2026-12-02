@@ -2,23 +2,27 @@
 
 Proyecto universitario (Ingeniería en Software, UIA). Un medidor conectado a un microcontrolador envía la
 **potencia en kilovatios (kW) cada segundo** a un backend local. Un modelo de Machine Learning predice el consumo de
-la próxima hora y avisa cuando viene un **pico**. El dashboard está hecho con **Streamlit**. Todo corre en una
-computadora local que se publica a Internet con **ngrok**.
+los próximos 7 minutos y avisa cuando viene un **pico**. El dashboard, hecho con **Streamlit**, muestra las lecturas
+en vivo. Todo corre en una computadora local; el dashboard se publica a Internet con **ngrok**.
 
 ## Arquitectura
 
 ```
-Medidor → ESP32 (potencia en kW, 1 lectura/s) → WiFi → ngrok → Backend FastAPI :8000 (computadora local)
-                                                                 ├─ SQLite (lecturas y predicciones)
-                                                                 └─ Modelo de IA (HistGradientBoosting)
-                                                                        ↑ peticiones HTTP
-Dispositivos de los usuarios → ngrok → Frontend Streamlit :8501 ───────┘
-                                        ├─ Dashboard
+Medidor → ESP32 (potencia en kW, 1 lectura/s) → WiFi de la casa (red local) → Backend FastAPI :8000
+                                                                                ├─ SQLite (lecturas y predicciones)
+                                                                                └─ Modelo de IA (HistGradientBoosting)
+                                                                                       ↑ peticiones HTTP
+Dispositivos de los usuarios → ngrok → Frontend Streamlit :8501 ──────────────────────┘
+                                        ├─ Dashboard en vivo
                                         └─ Explorador de la API
 ```
 
 Son **dos servidores**: el backend (FastAPI) recibe las lecturas del ESP32 y expone la API; el frontend (Streamlit)
 muestra el dashboard y consulta al backend por HTTP. El frontend nunca toca la base de datos directamente.
+
+**El ESP32 envía directo a la computadora por la red local, sin pasar por ngrok.** Así puede enviar cada pocos
+segundos: por ngrok gratis no sería posible, porque el plan permite unas 20 000 peticiones al mes y enviar cada 5 s
+serían unas 518 000. ngrok solo publica el dashboard para los usuarios.
 
 | Responsable | Parte |
 |---|---|
@@ -53,7 +57,8 @@ frontend/                  # interfaz (Streamlit)
 ## Requisitos
 
 - Python 3.13
-- ngrok, para publicar los servidores
+- ngrok, para publicar el dashboard
+- El ESP32 y la computadora conectados a la **misma red WiFi**
 
 ## Instalación
 
@@ -92,7 +97,6 @@ python -m venv .venv
 | `ELECTRICIDAD_LOCAL_TIMEZONE` | `America/Costa_Rica` | Zona horaria para las features de hora y día |
 | `ELECTRICIDAD_MAX_POWER_KW` | `25` | Potencia máxima aceptada por lectura (kW) |
 | `ELECTRICIDAD_MAX_READING_AGE_DAYS` | `7` | Antigüedad máxima de una lectura reenviada |
-| `ELECTRICIDAD_ENABLE_PREDICTION_SCHEDULER` | `true` | Predicción automática cada 7 min |
 
 El archivo `.env`, la base de datos y los modelos están en `.gitignore`; no se suben al repositorio.
 
@@ -103,11 +107,15 @@ indica dónde está el backend.
 
 Cada servidor va en su propia terminal.
 
-1. **Backend**, desde `backend/`:
+1. **Backend**, desde `backend/`. Escucha en `0.0.0.0` para que el ESP32 lo alcance por la red local:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+   .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
    ```
+
+   La primera vez, Windows pregunta si permite el acceso de Python a la red: hay que permitirlo **solo en redes
+   privadas**. La IP local de la computadora (la que va en el ESP32) se ve con `ipconfig`, en "Dirección IPv4". Conviene
+   reservarle una **IP fija** en el router (reserva DHCP), para que no cambie y el ESP32 la siga encontrando.
 
 2. **Frontend**, desde `frontend/`:
 
@@ -115,22 +123,17 @@ Cada servidor va en su propia terminal.
    .\.venv\Scripts\python.exe -m streamlit run app.py
    ```
 
-3. **Publicar con ngrok.** El ESP32 necesita llegar al backend (puerto 8000) y los usuarios al frontend (puerto 8501).
-   El plan gratuito de ngrok da **un solo dominio fijo**, que conviene reservar para el backend, porque la URL va
-   escrita en el ESP32:
+3. **Publicar el dashboard con ngrok**, usando el dominio fijo de la cuenta:
 
    ```powershell
-   ngrok http --url=<su-dominio>.ngrok-free.app 8000
+   ngrok http --url=<su-dominio>.ngrok-free.app 8501
    ```
-
-   Publicar también el frontend en el mismo dominio requiere enrutar por ruta con la configuración de ngrok; queda
-   pendiente para la fase de despliegue. Mientras tanto, el dashboard se usa en `http://localhost:8501`.
 
 No hace falta registrar los dispositivos: un `device_id` nuevo se da de alta solo con su primer lote de lecturas.
 
 Páginas disponibles:
 
-- `http://localhost:8501`: dashboard (consumo, predicción, alertas de pico y entrenamiento).
+- `http://localhost:8501`: dashboard (lecturas en vivo, predicción, alertas de pico, historial y entrenamiento).
 - `http://localhost:8501/api_explorer`: explorador de la API.
 - `http://localhost:8000/openapi.json`: especificación OpenAPI del backend.
 
@@ -138,8 +141,9 @@ Páginas disponibles:
 
 Desde el dashboard: elegir el medidor y pulsar **Entrenar modelo**. El entrenamiento corre en segundo plano, el
 dashboard muestra el avance y, al terminar, el error del modelo y el recall de picos. El modelo nuevo se carga solo,
-sin reiniciar el servidor. Se puede entrenar desde 100 intervalos de 7 min (~12 h de lecturas), pero el modelo solo es confiable con
-varios días; lo recomendable son 2–4 semanas.
+sin reiniciar el servidor. Se puede entrenar desde **2 intervalos útiles de 7 min** (unos 20 minutos de lecturas),
+pero con tan pocos datos el modelo suele ser peor que no predecir; solo es confiable con varios días, y lo
+recomendable son 2–4 semanas.
 
 También se puede entrenar desde la consola, por ejemplo con datos sintéticos mientras no haya datos reales:
 
@@ -152,7 +156,7 @@ Un modelo entrenado desde la consola se activa con el botón **Recargar modelo**
 ## Contrato de la API para el ESP32
 
 ```http
-POST /api/lecturas
+POST http://<IP local de la computadora>:8000/api/lecturas
 Content-Type: application/json
 
 {
@@ -164,8 +168,9 @@ Content-Type: application/json
 }
 ```
 
-- Medir cada **1 s** y enviar un **lote cada 5 min**: 300 lecturas por lote (máximo 500). Así se respeta el límite de
-  peticiones del plan gratuito de ngrok.
+- Medir cada **1 s** y enviar cada **1 a 5 s** (de 1 a 5 lecturas por envío) directo a la computadora por la red
+  local. El dashboard se actualiza cada 2 s, así que enviar cada segundo da la vista más inmediata. Si el ESP32
+  pierde la conexión, puede acumular lecturas y enviarlas juntas al volver (máximo 500 por envío).
 - El `timestamp` lleva zona horaria y sale del reloj del ESP32 sincronizado por **NTP**.
 - `power_kw` es la potencia en **kilovatios** medida en ese segundo, entre 0 y 25. Por ejemplo, 412 W se envían
   como `0.412`.
@@ -187,6 +192,7 @@ Si una sola lectura del lote es inválida, se rechaza el lote completo.
 | `POST` | `/api/lecturas` | Recibe un lote de lecturas |
 | `GET` | `/api/salud` | Estado del servicio y si hay modelo cargado |
 | `GET` | `/api/dispositivos` | Dispositivos y tiempo desde su última lectura |
+| `GET` | `/api/lecturas/recientes?device_id=&segundos=` | Cada lectura tal como llegó, de los últimos 10 min por defecto (máximo 1 h) |
 | `GET` | `/api/consumo?device_id=&desde=&hasta=` | Potencia promedio y máxima cada 7 min (por defecto, últimas 24 h; rango máximo de 31 días) |
 | `GET` | `/api/predicciones?device_id=` | Última predicción e historial de 24 h |
 | `POST` | `/api/modelo/entrenar?device_id=` | Inicia el entrenamiento en segundo plano (`202`; `409` si ya hay uno en curso) |
@@ -199,7 +205,8 @@ equivalente.
 
 ## Modelo de predicción
 
-El modelo predice **cuánta potencia promedio (kW) habrá dentro de ~1 hora**. Si esa predicción supera un umbral, la
+El modelo predice **cuánta potencia promedio (kW) habrá en el próximo intervalo de 7 minutos**, y recalcula esa
+predicción **con cada envío del sensor**. Si esa predicción supera un umbral, la
 marca como **pico** y el dashboard muestra una alerta. Todo el sistema trabaja en **kW**: lecturas, gráficas,
 predicciones, umbral de pico y métricas.
 
@@ -224,7 +231,8 @@ más cercano:
 
 | Concepto | Intervalos | Duración real |
 |---|---|---|
-| "1 hora" (horizonte, ventana móvil, huecos) | 9 | 63 min |
+| Horizonte de predicción | 1 | 7 min |
+| "1 hora" (ventana móvil, huecos) | 9 | 63 min |
 | "Ayer a esta hora" | 206 | 24 h 2 min |
 
 ### 2. Qué "mira" el modelo (features)
@@ -250,9 +258,9 @@ entradas.
 
 ### 3. Qué aprende a predecir (objetivo)
 
-Para cada intervalo, la respuesta correcta es **el consumo 9 intervalos después**, o sea ~1 h adelante (63 min). Así,
-el modelo aprende relaciones como: "a las 17:56 de un martes, con 0,3 kW ahora y 1,4 kW ayer a esta hora, dentro de
-una hora habrá ~1,3 kW".
+Para cada intervalo, la respuesta correcta es **el consumo del intervalo siguiente**, o sea 7 minutos adelante. Así,
+el modelo aprende relaciones como: "a las 17:56 de un martes, con 1,0 kW en este intervalo, 0,3 kW hace 14 min y
+1,4 kW ayer a esta hora, en el próximo intervalo habrá ~1,3 kW".
 
 ### 4. El algoritmo: `HistGradientBoostingRegressor`
 
@@ -284,7 +292,13 @@ El entrenamiento se lanza con el botón **Entrenar modelo** del dashboard
 
 Reglas del entrenamiento:
 
-- **Mínimo 100 intervalos útiles de 7 min** (~11,7 h con objetivo conocido); si hay menos, se niega a entrenar.
+- **Mínimo 2 intervalos útiles de 7 min** (1 para entrenar y 1 para evaluar; unos 20 minutos de lecturas, porque el
+  último intervalo solo sirve como objetivo). Es el mínimo técnico: con 1 solo intervalo no queda nada para evaluar.
+- **Árboles adaptados a pocos datos:** por defecto, cada hoja de un árbol agrupa al menos 20 intervalos, así que con
+  menos de 40 el modelo no puede hacer ningún corte y predice siempre el mismo promedio. Con pocos datos se exige
+  1 de cada 5 intervalos por hoja (`min_samples_leaf`); desde 100 intervalos de entrenamiento queda el valor por
+  defecto (20). En un experimento con datos sintéticos (promedio de 40 momentos del día), con 9 intervalos el error
+  bajó de 0,110 a 0,038 kW y con 20 intervalos de 0,199 a 0,095 kW.
 - **Sin datos de ayer:** con menos de un día de historial, la feature `power_lag_206` queda vacía. scikit-learn no
   puede entrenar con una columna sin datos, así que se llena con una constante. Una columna constante no permite
   cortes en los árboles, de modo que el modelo la ignora; al predecir, cuando ya hay datos de ayer, el modelo sigue
@@ -293,7 +307,8 @@ Reglas del entrenamiento:
   mezcla al azar, porque sería como estudiar con las respuestas del examen.
 - **Umbral de pico = percentil 90** del consumo en el entrenamiento: el 10 % de los intervalos más altos cuentan como
   pico.
-- **Comparación contra un baseline de persistencia**, que supone que "dentro de una hora habrá lo mismo que ahora".
+- **Comparación contra un baseline de persistencia**, que supone que "en el próximo intervalo habrá lo mismo que
+  ahora".
   Si el modelo no le gana a eso, no sirve, y el dashboard lo advierte en amarillo.
 
 | Métrica | Qué mide |
@@ -304,36 +319,46 @@ Reglas del entrenamiento:
 | Picos en prueba | Cuántos picos reales hubo en el periodo de prueba. Si es 0, el recall **no se puede evaluar** y el dashboard lo indica |
 
 **Cuántos datos hacen falta.** Experimento con datos sintéticos (mismo patrón diario, distintas cantidades de
-historial):
+historial, horizonte de 7 min):
 
 | Historial | Intervalos de entrenamiento / prueba | MAE modelo | MAE persistencia | Recall de picos (modelo / persistencia) |
 |---|---|---|---|---|
-| ~13 h (mínimo) | 84 / 21 | 0,144 kW | 0,016 kW | no evaluable (0 picos en prueba) |
-| 1 día | 158 / 40 | 0,453 kW | 0,257 kW | no evaluable (0 picos en prueba) |
-| 3 días | 487 / 122 | 0,028 kW | 0,184 kW | no evaluable (0 picos en prueba) |
-| 14 días | 2 297 / 575 | 0,019 kW | 0,222 kW | 98 % / 56 % |
+| ~1 h (9 intervalos) | 8 / 2 | 0,024 kW | 0,022 kW | no evaluable (0 picos en prueba) |
+| ~13 h | 90 / 23 | 0,124 kW | 0,017 kW | no evaluable (0 picos en prueba) |
+| 1 día | 164 / 42 | 0,155 kW | 0,049 kW | no evaluable (0 picos en prueba) |
+| 3 días | 493 / 124 | 0,042 kW | 0,034 kW | no evaluable (0 picos en prueba) |
+| 14 días | 2 304 / 576 | 0,027 kW | 0,038 kW | 95 % / 95 % |
 
-Con menos de un día el modelo es **peor que la persistencia**: todavía no vio el patrón diario completo. Desde unos
-3 días ya la supera, y con 2 semanas también detecta los picos. **Se puede entrenar con 100 intervalos, pero lo
-recomendable siguen siendo 2–4 semanas.** Con datos reales los números serán peores, porque los sintéticos son muy
+Con pocas filas de prueba (2 o 23) cada número depende mucho del momento del día que tocó evaluar; sirven como
+orientación, no como medición precisa.
+
+**A 7 minutos, la persistencia es un rival difícil:** de un intervalo al siguiente el consumo casi no cambia, así que
+"lo mismo que ahora" ya acierta mucho. El modelo solo la supera con unas 2 semanas de datos, y en detección de picos
+la iguala. Su ventaja está en anticipar el **inicio** de un pico (cuando el consumo todavía es bajo pero la hora y el
+día de ayer indican que va a subir). Con datos reales los números serán peores, porque los sintéticos son muy
 regulares.
 
 El resultado se guarda en un `.joblib` con el modelo, el umbral, la lista de features y las métricas.
 
 ### 6. Predicción en vivo
 
-El backend predice solo ([prediction_service.py](backend/app/services/prediction_service.py)), **6 minutos después de
-que cierra cada intervalo de 7 min**. Esa espera da tiempo a que llegue el lote del ESP32, que se envía cada 5 min.
+El backend recalcula la predicción **con cada envío del ESP32**
+([prediction_service.py](backend/app/services/prediction_service.py)). El cálculo se hace después de responder al
+ESP32, para que el envío no espere. Si llegan envíos mientras se está calculando, no se acumulan: al terminar se repite
+una sola vez con los datos más recientes.
 
-Por ejemplo, a las 12:09 (hora de Costa Rica):
+Por ejemplo, con un envío a las 12:07:30 (hora de Costa Rica):
 
-1. Carga las lecturas de las últimas ~26 h, que es lo necesario para tener el dato de "ayer a esta hora".
-2. Calcula las features del último intervalo completo (11:56–12:03).
-3. El modelo predice el consumo del intervalo **12:59–13:06** (9 intervalos después).
+1. SQLite entrega los promedios de 7 min de las últimas ~26 h (lo necesario para tener el dato de "ayer a esta hora"),
+   incluido el **intervalo en curso** (12:03–12:10) con el promedio de lo recibido hasta ese momento.
+2. Se calculan las features de ese intervalo en curso.
+3. El modelo predice el consumo del **próximo intervalo (12:10–12:17)**.
 4. Si la predicción supera el umbral, la marca como pico.
-5. La guarda en la tabla `predictions` y el dashboard la muestra. Si es un pico futuro, aparece el aviso rojo.
+5. Se guarda en la tabla `predictions`. Con cada envío siguiente dentro del mismo intervalo se **reemplaza** por una
+   predicción más actualizada. El dashboard la muestra en vivo y, si es un pico, aparece el aviso rojo.
 
-No predice si el medidor lleva más de 30 min sin enviar datos, para no alertar con información vieja.
+Al principio de un intervalo el promedio en curso tiene pocos segundos de datos, así que la predicción puede variar más;
+se estabiliza a medida que avanza el intervalo. No se predice si el medidor lleva más de 30 min sin enviar datos.
 
 ### 7. Limitaciones del modelo
 
@@ -344,7 +369,7 @@ No predice si el medidor lleva más de 30 min sin enviar datos, para no alertar 
 - **El umbral queda fijo** en lo que se vio en el entrenamiento. Si cambian los hábitos de consumo, hay que volver a
   pulsar "Entrenar modelo".
 - **No conoce feriados ni eventos especiales.** Un feriado entre semana lo tratará como día laboral.
-- **Solo mira ~1 hora adelante.** No sirve para planificar el día siguiente.
+- **Solo mira 7 minutos adelante.** Avisa con poca anticipación y no sirve para planificar el día siguiente.
 
 ## Tests
 
@@ -362,8 +387,9 @@ Frontend, desde `frontend/` (incluye pruebas de las páginas con `streamlit.test
 
 ## Seguridad
 
-El proyecto **no tiene autenticación**: no hay login ni API key. Cualquiera que conozca la URL de ngrok puede enviar
-lecturas, ver el consumo, entrenar y recargar el modelo. Conviene no compartir la URL públicamente.
+El proyecto **no tiene autenticación**: no hay login ni API key. Cualquiera que conozca la URL de ngrok puede ver el
+consumo, entrenar y recargar el modelo, y **cualquier equipo conectado a la misma red WiFi** puede enviar lecturas
+al backend. Conviene no compartir la URL públicamente y usar una red WiFi con contraseña.
 
 Lo que sí se mantiene:
 
@@ -381,3 +407,4 @@ Lo que sí se mantiene:
   lo maneja bien, pero conviene respaldar el archivo con regularidad.
 - La computadora local debe estar encendida y sin suspensión para no perder datos.
 - Las métricas con datos sintéticos son optimistas: el patrón es muy regular.
+- Si la computadora cambia de IP en la red local, el ESP32 deja de encontrarla; por eso se recomienda la IP fija.

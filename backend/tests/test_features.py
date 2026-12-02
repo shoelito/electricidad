@@ -42,7 +42,7 @@ def test_durations_are_rounded_to_whole_7_minute_intervals():
     assert INTERVALS_PER_HOUR == 9  # 63 min
     assert INTERVALS_PER_DAY == 206  # 24 h 2 min
     assert LAG_INTERVALS == (1, 2, 9, 206)
-    assert FORECAST_HORIZON_INTERVALS == 9
+    assert FORECAST_HORIZON_INTERVALS == 1  # el próximo intervalo (7 min)
 
 
 def test_resample_averages_kilowatts_in_each_7_minute_interval():
@@ -115,7 +115,7 @@ def test_features_never_use_future_values():
     pd.testing.assert_frame_equal(features_full.iloc[:230], features_truncated)
 
 
-def test_training_target_is_power_nine_intervals_ahead():
+def test_training_target_is_power_of_the_next_interval():
     power = power_series_of([float(value) for value in range(30)])
 
     features, target = build_training_dataset(power, "America/Costa_Rica")

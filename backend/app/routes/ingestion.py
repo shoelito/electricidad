@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from app.dependencies import AppContext, get_app_context
 from app.repositories.readings_repository import StoredReading
@@ -19,9 +19,11 @@ router = APIRouter(prefix="/api", tags=["ingesta"])
 )
 def ingest_readings(
     batch: ReadingBatchIn,
+    background_tasks: BackgroundTasks,
     context: Annotated[AppContext, Depends(get_app_context)],
 ) -> IngestionResult:
-    """Recibe un lote de lecturas. Un `device_id` nuevo se registra solo en su primer envío.
+    """Recibe un lote de lecturas (puede ser de una sola lectura). Un `device_id` nuevo se registra solo en su
+    primer envío. Tras responder, se recalcula la predicción con los datos nuevos.
     4xx: no reintentar. 5xx o error de red: reintentar."""
     now = context.clock()
     validation_errors = _find_out_of_range_readings(batch, context, now)
@@ -34,6 +36,9 @@ def ingest_readings(
     context.devices.ensure_device_exists(batch.device_id, now)
     inserted_count = context.readings.insert_readings(batch.device_id, readings_to_store, received_at=now)
     context.devices.update_last_seen(batch.device_id, now)
+    if inserted_count:
+        # Se ejecuta después de enviar la respuesta: el ESP32 no espera a que termine la predicción.
+        background_tasks.add_task(context.prediction_service.predict_after_new_readings, batch.device_id)
     return IngestionResult(aceptadas=inserted_count, duplicadas=len(readings_to_store) - inserted_count)
 
 

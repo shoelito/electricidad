@@ -1,4 +1,5 @@
-import asyncio
+"""Predicción del próximo intervalo, recalculada con cada envío de lecturas que llega."""
+
 import logging
 import threading
 from collections.abc import Callable
@@ -23,17 +24,27 @@ from app.repositories.readings_repository import ReadingsRepository
 logger = logging.getLogger(__name__)
 
 KILOWATT_DECIMALS = 3  # precisión de 1 W
+# El rango de consulta incluye un segundo extra para que entre la lectura de "ahora mismo".
+END_OF_RANGE_MARGIN = timedelta(seconds=1)
 
 
 class PredictionService:
     def __init__(
-        self, settings: Settings, readings: ReadingsRepository, predictions: PredictionsRepository
+        self,
+        settings: Settings,
+        readings: ReadingsRepository,
+        predictions: PredictionsRepository,
+        clock: Callable[[], datetime],
     ) -> None:
         self.settings = settings
         self.readings = readings
         self.predictions = predictions
+        self.clock = clock
         self._artifact: dict | None = None
         self._artifact_lock = threading.Lock()
+        self._coalescing_lock = threading.Lock()
+        self._devices_predicting: set[str] = set()
+        self._devices_with_newer_data: set[str] = set()
 
     @property
     def is_model_loaded(self) -> bool:
@@ -53,25 +64,51 @@ class PredictionService:
             logger.exception("Modelo inválido en %s", model_path)
             self._set_artifact(None)
 
+    def predict_after_new_readings(self, device_id: str) -> None:
+        """Se llama tras cada envío del sensor (en segundo plano, después de responder al ESP32).
+
+        No hay límite de frecuencia, pero los cálculos no se acumulan: si llegan envíos mientras se está
+        prediciendo para ese medidor, al terminar se repite una sola vez con los datos más recientes.
+        """
+        with self._coalescing_lock:
+            if device_id in self._devices_predicting:
+                self._devices_with_newer_data.add(device_id)
+                return
+            self._devices_predicting.add(device_id)
+        try:
+            while True:
+                with self._coalescing_lock:
+                    self._devices_with_newer_data.discard(device_id)
+                self.predict_and_store(device_id, self.clock())
+                with self._coalescing_lock:
+                    if device_id not in self._devices_with_newer_data:
+                        break
+        except Exception:
+            logger.exception("Falló la predicción para %s", device_id)
+        finally:
+            with self._coalescing_lock:
+                self._devices_predicting.discard(device_id)
+                self._devices_with_newer_data.discard(device_id)
+
     def predict_and_store(self, device_id: str, now: datetime) -> StoredPrediction | None:
-        """Predice la potencia (kW) 1 h después del último intervalo completo. None si no hay modelo o datos."""
+        """Predice el promedio (kW) del próximo intervalo de 7 min a partir de los datos recibidos hasta 'now',
+        incluido el intervalo en curso. None si no hay modelo o no hay datos recientes."""
         artifact = self._artifact
         if artifact is None:
             return None
 
-        current_interval_start = pd.Timestamp(now).floor(RESAMPLING_INTERVAL)
-        history_start = current_interval_start - HISTORY_NEEDED_FOR_FEATURES
-        readings = self.readings.fetch_readings_dataframe(
-            device_id, start=history_start.to_pydatetime(), end=current_interval_start.to_pydatetime()
-        )
-        if readings.empty:
+        latest_reading = self.readings.latest_measured_at(device_id)
+        if latest_reading is None:
             return None
-        newest_reading_age = pd.Timestamp(now) - readings["measured_at"].iloc[-1]
-        if newest_reading_age > pd.Timedelta(minutes=self.settings.max_minutes_without_data_for_prediction):
+        if now - latest_reading > timedelta(minutes=self.settings.max_minutes_without_data_for_prediction):
             logger.info("Sin datos recientes de %s; se omite la predicción", device_id)
             return None
 
-        power_series = resample_power_series(readings)
+        history_start = pd.Timestamp(now).floor(RESAMPLING_INTERVAL) - HISTORY_NEEDED_FOR_FEATURES
+        interval_averages = self.readings.fetch_interval_averages_dataframe(
+            device_id, start=history_start.to_pydatetime(), end=now + END_OF_RANGE_MARGIN
+        )
+        power_series = resample_power_series(interval_averages)
         features = build_feature_frame(power_series, self.settings.local_timezone)
         latest_features = features.iloc[[-1]]
         if latest_features[POWER_COLUMN].isna().iloc[0]:
@@ -90,27 +127,6 @@ class PredictionService:
         self.predictions.save_prediction(device_id, prediction)
         return prediction
 
-    async def run_periodically(
-        self, list_device_ids: Callable[[], list[str]], clock: Callable[[], datetime]
-    ) -> None:
-        """Bucle en segundo plano: predice al arrancar y luego tras cerrar cada intervalo de 7 min."""
-        delay_after_interval = timedelta(seconds=self.settings.prediction_delay_after_interval_seconds)
-        while True:
-            try:
-                for device_id in await asyncio.to_thread(list_device_ids):
-                    await asyncio.to_thread(self.predict_and_store, device_id, clock())
-            except Exception:
-                logger.exception("Error al generar predicciones periódicas")
-            await asyncio.sleep(seconds_until_next_prediction(clock(), delay_after_interval))
-
     def _set_artifact(self, artifact: dict | None) -> None:
         with self._artifact_lock:
             self._artifact = artifact
-
-
-def seconds_until_next_prediction(now: datetime, delay_after_interval: timedelta) -> float:
-    """Espera hasta 'delay' después del próximo cierre de intervalo, para que lleguen los lotes del sensor."""
-    next_run = pd.Timestamp(now).floor(RESAMPLING_INTERVAL) + delay_after_interval
-    if next_run <= pd.Timestamp(now):
-        next_run += INTERVAL_DURATION
-    return (next_run - pd.Timestamp(now)).total_seconds()

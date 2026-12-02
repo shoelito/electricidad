@@ -1,11 +1,11 @@
-"""Dashboard: consumo, predicción, alerta de pico, gráfica y entrenamiento del modelo."""
+"""Dashboard en vivo: lecturas segundo a segundo, predicción, alerta de pico, historial y entrenamiento."""
 
 from datetime import UTC, datetime
 
 import streamlit as st
 
 from monitor_frontend.api_client import ApiError, get_api_client
-from monitor_frontend.charts import build_power_chart
+from monitor_frontend.charts import build_live_chart, build_power_chart
 from monitor_frontend.formatting import (
     TrainingStatusView,
     describe_device_status,
@@ -15,8 +15,11 @@ from monitor_frontend.formatting import (
     format_kilowatts,
 )
 
-# Cada 5 min: alineado con el envío de lotes del sensor y cuida el límite de peticiones de ngrok.
-LIVE_DATA_REFRESH_INTERVAL = "5m"
+# El ESP32 envía cada 1–5 s por la red local; el bloque en vivo se refresca a ese ritmo.
+LIVE_REFRESH_INTERVAL = "2s"
+# La gráfica de 24 h cambia poco de un segundo a otro.
+HISTORY_REFRESH_INTERVAL = "60s"
+LIVE_WINDOW_SECONDS = 600
 # Solo mientras hay un entrenamiento en curso.
 TRAINING_POLL_INTERVAL = "3s"
 CONFLICT_STATUS_CODE = 409
@@ -30,11 +33,12 @@ def show_training_message(view: TrainingStatusView) -> None:
         show_by_level[view.level](view.message)
 
 
-@st.fragment(run_every=LIVE_DATA_REFRESH_INTERVAL)
+@st.fragment(run_every=LIVE_REFRESH_INTERVAL)
 def render_live_data(device_id: str) -> None:
+    """Lo que cambia con cada envío del sensor: lecturas, potencia actual, predicción y alerta de pico."""
     try:
         device = next((item for item in client.list_devices() if item["device_id"] == device_id), None)
-        intervals = client.power_by_interval(device_id)
+        readings = client.recent_readings(device_id, LIVE_WINDOW_SECONDS)
         summary = client.predictions(device_id)
     except ApiError as error:
         st.error(f"No se pudieron cargar los datos del medidor: {error}")
@@ -44,19 +48,35 @@ def render_live_data(device_id: str) -> None:
     if prediction.peak_alert_text:
         st.error(prediction.peak_alert_text)
 
-    recent_power, predicted_power, sensor_status = st.columns(3, border=True)
-    with recent_power:
-        st.metric("Consumo reciente", format_kilowatts(intervals[-1]["average_power_kw"]) if intervals else "—")
-        st.caption("Promedio del último intervalo de 7 min")
+    current_power, predicted_power, sensor_status = st.columns(3, border=True)
+    with current_power:
+        st.metric("Potencia actual", format_kilowatts(readings[-1]["power_kw"]) if readings else "—")
+        st.caption("Última lectura recibida")
     with predicted_power:
-        st.metric("Predicción próxima hora", prediction.value_text)
+        st.metric("Predicción próximos 7 min", prediction.value_text)
         st.caption(prediction.detail_text)
     with sensor_status:
         status = describe_device_status(device)
         st.metric("Estado del sensor", status.label)
         st.caption(status.detail)
 
-    st.subheader("Potencia últimas 24 h (kW)")
+    st.subheader("En vivo: últimos 10 minutos (kW)")
+    live_chart = build_live_chart(readings)
+    if live_chart is None:
+        st.caption("No llegaron lecturas en los últimos 10 minutos.")
+    else:
+        st.altair_chart(live_chart, width="stretch")
+
+
+@st.fragment(run_every=HISTORY_REFRESH_INTERVAL)
+def render_history(device_id: str) -> None:
+    try:
+        intervals = client.power_by_interval(device_id)
+        summary = client.predictions(device_id)
+    except ApiError as error:
+        st.error(f"No se pudo cargar el historial: {error}")
+        return
+    st.subheader("Últimas 24 h: promedios de 7 min (kW)")
     chart = build_power_chart(intervals, summary["history"])
     if chart is None:
         st.caption("No hay lecturas en las últimas 24 h.")
@@ -132,4 +152,5 @@ with st.sidebar:
         st.rerun()
 
 render_live_data(selected_device_id)
+render_history(selected_device_id)
 render_model_section(selected_device_id)

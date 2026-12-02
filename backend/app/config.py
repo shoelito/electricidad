@@ -18,9 +18,6 @@ class Settings(BaseSettings):
     max_reading_age_days: int = Field(default=7, ge=1)
 
     local_timezone: str = "America/Costa_Rica"
-    enable_prediction_scheduler: bool = True
-    # Debe ser menor que el intervalo del modelo (7 min = 420 s) y mayor que el envío de lotes del ESP32 (5 min).
-    prediction_delay_after_interval_seconds: int = Field(default=360, ge=0, lt=420)
     max_minutes_without_data_for_prediction: int = Field(default=30, ge=15)
 
 

@@ -16,7 +16,7 @@ RESAMPLING_ORIGIN = "epoch"
 INTERVALS_PER_HOUR = round(60 / INTERVAL_MINUTES)  # 9 intervalos = 63 min
 INTERVALS_PER_DAY = round(24 * 60 / INTERVAL_MINUTES)  # 206 intervalos = 24 h 2 min
 MAX_INTERPOLATED_INTERVALS = INTERVALS_PER_HOUR  # rellenar huecos de hasta ~1 h
-FORECAST_HORIZON_INTERVALS = INTERVALS_PER_HOUR  # ~1 hora adelante (63 min)
+FORECAST_HORIZON_INTERVALS = 1  # el próximo intervalo: 7 min adelante
 LAG_INTERVALS = (1, 2, INTERVALS_PER_HOUR, INTERVALS_PER_DAY)  # 7 min, 14 min, ~1 h, ~misma hora de ayer
 HISTORY_NEEDED_FOR_FEATURES = INTERVAL_DURATION * (INTERVALS_PER_DAY + INTERVALS_PER_HOUR) + pd.Timedelta(hours=1)
 
@@ -63,7 +63,7 @@ def build_feature_frame(power_series: pd.Series, local_timezone: str) -> pd.Data
 
 
 def build_training_dataset(power_series: pd.Series, local_timezone: str) -> tuple[pd.DataFrame, pd.Series]:
-    """Features + objetivo (potencia ~1 h adelante). Descarta filas sin potencia actual o sin objetivo."""
+    """Features + objetivo (potencia del próximo intervalo). Descarta filas sin potencia actual o sin objetivo."""
     features = build_feature_frame(power_series, local_timezone)
     target = power_series.shift(-FORECAST_HORIZON_INTERVALS).rename(TARGET_COLUMN)
     usable_rows = features[POWER_COLUMN].notna() & target.notna()

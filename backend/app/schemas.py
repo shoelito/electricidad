@@ -54,6 +54,11 @@ class DeviceStatus(BaseModel):
     seconds_since_last_reading: int | None
 
 
+class ReadingOut(BaseModel):
+    timestamp: datetime
+    power_kw: float
+
+
 class PowerInterval(BaseModel):
     interval_start: datetime
     average_power_kw: float

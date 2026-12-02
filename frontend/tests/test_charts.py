@@ -4,6 +4,7 @@ from monitor_frontend.charts import (
     AVERAGE_SERIES,
     PREDICTION_SERIES,
     build_chart_data,
+    build_live_chart,
     build_power_chart,
 )
 
@@ -43,3 +44,21 @@ def test_chart_without_predictions_has_no_threshold():
     chart = build_power_chart(INTERVALS, [])
 
     assert len(chart.to_dict()["layer"]) == 2
+
+
+def test_live_chart_shows_each_reading_in_local_time():
+    readings = [
+        {"timestamp": "2026-11-25T18:00:01Z", "power_kw": 0.41},
+        {"timestamp": "2026-11-25T18:00:02Z", "power_kw": 0.43},
+    ]
+
+    specification = build_live_chart(readings).to_dict()
+
+    rows = next(iter(specification["datasets"].values()))
+    assert [row["kw"] for row in rows] == [0.41, 0.43]
+    assert rows[0]["hora"].startswith("2026-11-25T12:00:01")
+    assert specification["encoding"]["x"]["axis"]["format"] == "%H:%M:%S"
+
+
+def test_no_live_chart_without_readings():
+    assert build_live_chart([]) is None

@@ -4,6 +4,7 @@ from app.schemas import ReadingBatchIn
 
 EXPECTED_OPERATIONS = {
     ("post", "/api/lecturas"),
+    ("get", "/api/lecturas/recientes"),
     ("get", "/api/salud"),
     ("get", "/api/dispositivos"),
     ("get", "/api/consumo"),

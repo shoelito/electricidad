@@ -53,5 +53,24 @@ def build_power_chart(intervals: list[dict], predictions: list[dict]) -> alt.Lay
     return alt.layer(*layers).properties(height=320)
 
 
+def build_live_chart(readings: list[dict]) -> alt.Chart | None:
+    """Cada lectura tal como llegó (una por segundo) de los últimos minutos."""
+    if not readings:
+        return None
+    data = pd.DataFrame(
+        {"hora": [_naive_local(reading["timestamp"]) for reading in readings], "kw": [reading["power_kw"] for reading in readings]}
+    )
+    return (
+        alt.Chart(data)
+        .mark_line(color=SERIES_COLORS[AVERAGE_SERIES], interpolate="step-after")
+        .encode(
+            x=alt.X("hora:T", title=None, axis=alt.Axis(format="%H:%M:%S")),
+            y=alt.Y("kw:Q", title="kW"),
+            tooltip=[alt.Tooltip("hora:T", title="Hora", format="%H:%M:%S"), alt.Tooltip("kw:Q", title="kW", format=".3f")],
+        )
+        .properties(height=260)
+    )
+
+
 def _naive_local(value: str) -> pd.Timestamp:
     return pd.Timestamp(to_local_time(value).replace(tzinfo=None))

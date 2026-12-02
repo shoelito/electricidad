@@ -1,5 +1,3 @@
-import asyncio
-import contextlib
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -31,16 +29,7 @@ def create_app(settings: Settings | None = None, clock: Callable[[], datetime] =
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         context.database.initialize_schema()
         context.prediction_service.load_model()
-        prediction_task = None
-        if settings.enable_prediction_scheduler:
-            prediction_task = asyncio.create_task(
-                context.prediction_service.run_periodically(context.devices.list_device_ids, context.clock)
-            )
         yield
-        if prediction_task is not None:
-            prediction_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await prediction_task
 
     application = FastAPI(
         title="Monitor eléctrico - predicción de picos",

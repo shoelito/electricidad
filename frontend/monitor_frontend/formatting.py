@@ -5,7 +5,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 LOCAL_TIMEZONE = ZoneInfo("America/Costa_Rica")
-STALE_DEVICE_SECONDS = 15 * 60
+# El ESP32 envía cada 1–5 s por la red local: un minuto sin datos ya indica un problema.
+STALE_DEVICE_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -60,9 +61,15 @@ def describe_device_status(device: dict | None) -> DeviceStatusView:
         return DeviceStatusView("Sin datos", None, "El sensor aún no ha enviado lecturas")
     seconds = device["seconds_since_last_reading"]
     is_online = seconds <= STALE_DEVICE_SECONDS
-    return DeviceStatusView(
-        "En línea" if is_online else "Desconectado", is_online, f"Última lectura hace {round(seconds / 60)} min"
-    )
+    return DeviceStatusView("En línea" if is_online else "Desconectado", is_online, f"Última lectura hace {format_elapsed(seconds)}")
+
+
+def format_elapsed(seconds: int) -> str:
+    if seconds < 120:
+        return f"{seconds} s"
+    if seconds < 2 * 3600:
+        return f"{round(seconds / 60)} min"
+    return f"{round(seconds / 3600)} h"
 
 
 def describe_prediction(summary: dict, now: datetime) -> PredictionView:
@@ -86,8 +93,11 @@ def describe_prediction(summary: dict, now: datetime) -> PredictionView:
 
 def describe_model_status(model_is_loaded: bool) -> str:
     if model_is_loaded:
-        return "Modelo cargado. Las predicciones se generan cada 7 min."
-    return "No hay modelo entrenado. Pulse «Entrenar modelo» cuando haya al menos 100 intervalos de 7 min (~12 h)."
+        return "Modelo cargado. La predicción se recalcula con cada envío del sensor."
+    return (
+        "No hay modelo entrenado. Pulse «Entrenar modelo» cuando haya al menos unos 20 minutos de lecturas "
+        "(2 intervalos de 7 min). Con varios días de datos el modelo será más confiable."
+    )
 
 
 def model_beats_persistence(metrics: dict) -> bool:

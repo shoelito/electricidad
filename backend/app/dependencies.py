@@ -35,7 +35,7 @@ def build_app_context(settings: Settings, clock: Callable[[], datetime] = utc_no
     database = Database(settings.database_path)
     readings = ReadingsRepository(database)
     predictions = PredictionsRepository(database)
-    prediction_service = PredictionService(settings, readings, predictions)
+    prediction_service = PredictionService(settings, readings, predictions, clock)
     return AppContext(
         settings=settings,
         database=database,

@@ -37,7 +37,6 @@ def settings(tmp_path) -> Settings:
         _env_file=None,
         database_path=tmp_path / "test.db",
         model_path=tmp_path / "models" / "modelo.joblib",
-        enable_prediction_scheduler=False,
     )
 
 

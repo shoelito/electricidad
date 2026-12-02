@@ -22,6 +22,8 @@ class FakeApiClient:
     base_url: str = "http://backend-de-prueba"
     devices: list[dict] = field(default_factory=list)
     intervals: list[dict] = field(default_factory=list)
+    readings: list[dict] = field(default_factory=list)
+    requested_live_windows: list[int] = field(default_factory=list)
     prediction_summary: dict = field(default_factory=lambda: {"modelo_cargado": False, "latest": None, "history": []})
     training: dict = field(default_factory=lambda: {"state": "idle", "metrics": {}})
     model_is_loaded: bool = False
@@ -43,6 +45,11 @@ class FakeApiClient:
     def list_devices(self) -> list[dict]:
         self._check()
         return self.devices
+
+    def recent_readings(self, device_id: str, seconds: int) -> list[dict]:
+        self._check()
+        self.requested_live_windows.append(seconds)
+        return self.readings
 
     def power_by_interval(self, device_id: str) -> list[dict]:
         self._check()
@@ -101,6 +108,14 @@ def sample_intervals(now: datetime, count: int = 3) -> list[dict]:
             "reading_count": 420,
         }
         for position in range(count)
+    ]
+
+
+def sample_readings(now: datetime, powers_kw: list[float]) -> list[dict]:
+    """Una lectura por segundo que termina en 'now'."""
+    return [
+        {"timestamp": iso_utc(now - timedelta(seconds=len(powers_kw) - position)), "power_kw": power_kw}
+        for position, power_kw in enumerate(powers_kw)
     ]
 
 

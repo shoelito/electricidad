@@ -56,7 +56,7 @@ def test_successful_training_saves_loads_and_predicts(app_context, synchronous_t
 
 
 def test_training_with_too_little_data_fails_with_clear_message(app_context, synchronous_training, settings):
-    store_synthetic_history(app_context, days=0.4)  # ~9,6 h: 74 intervalos útiles de 7 min
+    store_synthetic_history(app_context, days=10 / 1440)  # 10 min: 2 intervalos, solo 1 útil
 
     synchronous_training.start_training(TEST_DEVICE_ID)
 

@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
 from monitor_frontend.api_client import ApiError
-from tests.conftest import sample_intervals, sample_prediction
+from tests.conftest import sample_intervals, sample_prediction, sample_readings
 
-DEVICE = {"device_id": "medidor-01", "last_seen_at": None, "seconds_since_last_reading": 30}
+DEVICE = {"device_id": "medidor-01", "last_seen_at": None, "seconds_since_last_reading": 2}
 
 
 def find_button(app_test, label: str):
@@ -36,10 +36,11 @@ def test_dashboard_shows_metrics_chart_and_device_selector(fake_api, run_view):
     now = datetime.now(UTC)
     fake_api.devices = [DEVICE]
     fake_api.intervals = sample_intervals(now)
+    fake_api.readings = sample_readings(now, [0.40, 0.41, 0.52])
     fake_api.prediction_summary = {
         "modelo_cargado": True,
-        "latest": sample_prediction(now + timedelta(minutes=40), 0.45, is_peak=False),
-        "history": [sample_prediction(now + timedelta(minutes=40), 0.45, is_peak=False)],
+        "latest": sample_prediction(now + timedelta(minutes=5), 0.45, is_peak=False),
+        "history": [sample_prediction(now + timedelta(minutes=5), 0.45, is_peak=False)],
     }
     fake_api.model_is_loaded = True
 
@@ -47,17 +48,29 @@ def test_dashboard_shows_metrics_chart_and_device_selector(fake_api, run_view):
 
     assert not app_test.exception
     metrics = {metric.label: metric.value for metric in app_test.metric}
-    assert metrics == {"Consumo reciente": "0,50 kW", "Predicción próxima hora": "0,45 kW", "Estado del sensor": "En línea"}
+    assert metrics == {"Potencia actual": "0,52 kW", "Predicción próximos 7 min": "0,45 kW", "Estado del sensor": "En línea"}
     assert app_test.sidebar.selectbox[0].value == "medidor-01"
-    assert app_test.get("vega_lite_chart")
+    assert fake_api.requested_live_windows == [600]
+    assert len(app_test.get("vega_lite_chart")) == 2  # en vivo + últimas 24 h
     assert not app_test.error
+
+
+def test_dashboard_without_recent_readings_explains_it(fake_api, run_view):
+    fake_api.devices = [{"device_id": "medidor-01", "last_seen_at": None, "seconds_since_last_reading": 900}]
+
+    app_test = run_view("dashboard.py")
+
+    metrics = {metric.label: metric.value for metric in app_test.metric}
+    assert metrics["Potencia actual"] == "—"
+    assert metrics["Estado del sensor"] == "Desconectado"
+    assert "No llegaron lecturas en los últimos 10 minutos." in [caption.value for caption in app_test.caption]
 
 
 def test_dashboard_alerts_upcoming_peak(fake_api, run_view):
     now = datetime.now(UTC)
     fake_api.devices = [DEVICE]
     fake_api.intervals = sample_intervals(now)
-    peak = sample_prediction(now + timedelta(minutes=40), 1.6, is_peak=True)
+    peak = sample_prediction(now + timedelta(minutes=5), 1.6, is_peak=True)
     fake_api.prediction_summary = {"modelo_cargado": True, "latest": peak, "history": [peak]}
 
     app_test = run_view("dashboard.py")
