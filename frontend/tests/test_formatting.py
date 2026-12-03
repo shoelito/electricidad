@@ -24,6 +24,11 @@ def test_kilowatts_use_comma_decimal(kilowatts, expected):
     assert format_kilowatts(kilowatts) == expected
 
 
+@pytest.mark.parametrize(("kilowatts", "expected"), [(0.3127, "0,313 kW"), (0.52, "0,520 kW"), (1.6, "1,600 kW")])
+def test_kilowatts_can_show_three_decimals(kilowatts, expected):
+    assert format_kilowatts(kilowatts, decimals=3) == expected
+
+
 @pytest.mark.parametrize(
     ("utc_text", "expected"),
     [("2026-11-25T22:59:00Z", "04:59 p. m."), ("2026-11-25T06:05:00Z", "12:05 a. m."), ("2026-11-25T18:00:00Z", "12:00 p. m.")],

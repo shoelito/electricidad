@@ -20,6 +20,8 @@ LIVE_REFRESH_INTERVAL = "2s"
 # La gráfica de 24 h cambia poco de un segundo a otro.
 HISTORY_REFRESH_INTERVAL = "60s"
 LIVE_WINDOW_SECONDS = 600
+# La potencia actual se muestra con precisión de 1 W (3 decimales en kW).
+CURRENT_POWER_DECIMALS = 3
 # Solo mientras hay un entrenamiento en curso.
 TRAINING_POLL_INTERVAL = "3s"
 CONFLICT_STATUS_CODE = 409
@@ -50,7 +52,10 @@ def render_live_data(device_id: str) -> None:
 
     current_power, predicted_power, sensor_status = st.columns(3, border=True)
     with current_power:
-        st.metric("Potencia actual", format_kilowatts(readings[-1]["power_kw"]) if readings else "—")
+        current_power_text = (
+            format_kilowatts(readings[-1]["power_kw"], decimals=CURRENT_POWER_DECIMALS) if readings else "—"
+        )
+        st.metric("Potencia actual", current_power_text)
         st.caption("Última lectura recibida")
     with predicted_power:
         st.metric("Predicción próximos 7 min", prediction.value_text)

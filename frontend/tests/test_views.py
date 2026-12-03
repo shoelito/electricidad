@@ -48,7 +48,7 @@ def test_dashboard_shows_metrics_chart_and_device_selector(fake_api, run_view):
 
     assert not app_test.exception
     metrics = {metric.label: metric.value for metric in app_test.metric}
-    assert metrics == {"Potencia actual": "0,52 kW", "Predicción próximos 7 min": "0,45 kW", "Estado del sensor": "En línea"}
+    assert metrics == {"Potencia actual": "0,520 kW", "Predicción próximos 7 min": "0,45 kW", "Estado del sensor": "En línea"}
     assert app_test.sidebar.selectbox[0].value == "medidor-01"
     assert fake_api.requested_live_windows == [600]
     assert len(app_test.get("vega_lite_chart")) == 2  # en vivo + últimas 24 h

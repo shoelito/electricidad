@@ -40,9 +40,9 @@ def to_local_time(value: str | datetime) -> datetime:
     return parse_api_datetime(value).astimezone(LOCAL_TIMEZONE)
 
 
-def format_kilowatts(kilowatts: float) -> str:
-    """Formato de Costa Rica: coma decimal. 0.3125 -> '0,31 kW'."""
-    return f"{kilowatts:.2f} kW".replace(".", ",")
+def format_kilowatts(kilowatts: float, decimals: int = 2) -> str:
+    """Formato de Costa Rica: coma decimal. 0.3127 -> '0,31 kW'; con decimals=3 -> '0,313 kW'."""
+    return f"{kilowatts:.{decimals}f} kW".replace(".", ",")
 
 
 def format_local_clock(value: str | datetime) -> str:
